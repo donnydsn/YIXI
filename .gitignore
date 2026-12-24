@@ -1,0 +1,22 @@
+# 依赖与缓存
+node_modules/
+__pycache__/
+*.pyc
+.cache/
+
+# 构建产物与临时目录
+_tmp/
+*.idsig
+
+# 签名文件绝不入库
+*.jks
+*.keystore
+*.p12
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 本地环境
+.env
+.env.*
