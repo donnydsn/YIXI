@@ -14,13 +14,16 @@ import {
 const SETTINGS_KEY = 'yixi.settings.v1';
 const SESSION_KEY = 'yixi.session.v1';
 const RECORDS_KEY = 'yixi.records.v1';
+const HISTORY_KEY = 'yixi.history.v1';
+const HISTORY_LIMIT = 7;
+const STATS_LIVE_ID = '__live__';
 const STATS_PAINT_INTERVAL = 100;
 const AUTOSAVE_INTERVAL = 5000;
-const APP_VERSION = '1.0.7';
+const APP_VERSION = '1.0.0';
 
 // 清除数据的三次确认文案（1 → 2 → 3，最后一步才真正执行）
 const CLEAR_STEPS = Object.freeze({
-  1: Object.freeze({ step: '清除数据 · 1 / 3', title: '确定要清除吗？', desc: '将清除最高纪录、全部统计、上次练习和设置。', ok: '第一次确定', final: false }),
+  1: Object.freeze({ step: '清除数据 · 1 / 3', title: '确定要清除吗？', desc: '将清除最高纪录、最近 7 次记录、统计与设置。', ok: '第一次确定', final: false }),
   2: Object.freeze({ step: '清除数据 · 2 / 3', title: '再确认一次', desc: '清除后无法恢复，本机没有备份。', ok: '第二次确定', final: false }),
   3: Object.freeze({ step: '清除数据 · 3 / 3', title: '最后确认', desc: '真的要清除全部数据吗？点下「最后确定」立即生效。', ok: '最后确定', final: true }),
 });
@@ -43,9 +46,12 @@ const meterExhale = $('meterExhale');
 const recordInhale = $('recordInhale');
 const recordExhale = $('recordExhale');
 const toastEl = $('toast');
+const overlineEl = $('overline');
+const metaBrandEl = document.querySelector('.meta-brand');
 const statsSheet = $('statsSheet');
 const statsKicker = $('statsKicker');
 const statsContent = $('statsContent');
+const historyBarEl = $('historyBar');
 const sheetScroll = $('sheetScroll');
 const btnCloseStats = $('btnCloseStats');
 const clearConfirm = $('clearConfirm');
@@ -107,8 +113,12 @@ let phase = null; // 'inhale' | 'exhale' | null
 let phases = []; // 已结束的阶段
 let phaseBaseMs = 0; // 当前阶段在本次启动前已累计的毫秒数（暂停时冻结）
 let phaseRunStart = null; // 当前阶段本次启动的 performance.now() 时间点
-let lastPhases = []; // 上一次完整练习，用于空闲时查看统计
+let lastPhases = []; // 上一次完整练习（兼容旧版快照与持久化）
 let records = loadRecords(); // 历史最高纪录：最长一次吸气 / 最长一次呼气
+let historyList = loadHistory(); // 最近 7 次完整练习（最新在前）
+let selectedHistoryId = null; // 统计页当前查看：__live__ 或历史记录 id
+let testMode = false; // 测试模式：不写纪录、历史、最高纪录，也不自动保存
+let restoredSavedAt = 0; // 旧版 ended 快照时间，用于迁移成第一条历史记录
 
 let sheetOpen = false;
 let sheetHistoryPushed = false;
@@ -238,33 +248,71 @@ function currentElapsedMs(now = performance.now()) {
   return Math.max(0, phaseBaseMs + running);
 }
 
-function getStatsContext(now = performance.now()) {
-  if (status === 'idle') {
-    const list = lastPhases.map((p) => ({ type: p.type, durationMs: p.durationMs }));
-    const stats = computeStats(list);
-    return {
-      phases: list,
-      stats,
-      liveIndex: -1,
-      isRunning: false,
-      kicker: stats.phases.length > 0 ? '上次练习 · 已完成' : '暂无记录',
-    };
-  }
-
+function liveStatsContext(now = performance.now()) {
   const elapsed = currentElapsedMs(now);
   const list = buildDisplayPhases(phases, phase, elapsed);
   const liveIndex = phase ? list.length - 1 : -1;
   // 进行中的呼气还没有结束，不把当前轮算进「完整轮次 / 平均每轮」
   const stats = computeStats(list, { liveIndex });
-  let kicker = '本次 · 准备';
-  if (status === 'running') kicker = '本次 · 进行中';
-  else if (status === 'paused') kicker = '本次 · 已暂停';
+  const prefix = testMode ? '测试' : '本次';
+  let kicker = `${prefix} · 准备`;
+  if (status === 'running') kicker = `${prefix} · 进行中`;
+  else if (status === 'paused') kicker = `${prefix} · 已暂停`;
   return {
     phases: list,
     stats,
     liveIndex,
     isRunning: status === 'running',
+    mode: 'live',
+    selectedId: STATS_LIVE_ID,
     kicker,
+  };
+}
+
+function resolveStatsSelection() {
+  const live = status !== 'idle';
+  if (selectedHistoryId === STATS_LIVE_ID) {
+    if (live) return STATS_LIVE_ID;
+    selectedHistoryId = null;
+  }
+  if (selectedHistoryId && historyList.some((h) => h.id === selectedHistoryId)) {
+    return selectedHistoryId;
+  }
+  if (live) {
+    selectedHistoryId = STATS_LIVE_ID;
+    return STATS_LIVE_ID;
+  }
+  selectedHistoryId = historyList[0] ? historyList[0].id : null;
+  return selectedHistoryId;
+}
+
+function getStatsView(now = performance.now()) {
+  const selection = resolveStatsSelection();
+  if (selection === STATS_LIVE_ID && status !== 'idle') {
+    return liveStatsContext(now);
+  }
+  const entry = selection ? historyList.find((h) => h.id === selection) : null;
+  if (entry) {
+    const list = entry.phases.map((p) => ({ type: p.type, durationMs: p.durationMs }));
+    return {
+      phases: list,
+      stats: computeStats(list),
+      liveIndex: -1,
+      isRunning: false,
+      mode: 'history',
+      selectedId: entry.id,
+      entry,
+      kicker: `已完成 · ${formatHistoryDateTime(entry.completedAt)}`,
+    };
+  }
+  return {
+    phases: [],
+    stats: computeStats([]),
+    liveIndex: -1,
+    isRunning: false,
+    mode: 'empty',
+    selectedId: null,
+    kicker: '暂无记录',
   };
 }
 
@@ -299,6 +347,7 @@ function saveRecords() {
 }
 
 function syncRecordsWithPhases(list) {
+  if (testMode) return;
   let changed = false;
   if (Array.isArray(list)) {
     for (const p of list) {
@@ -325,8 +374,10 @@ function knownPhasesNow(now = performance.now()) {
 function updateRecordDisplay(now = performance.now()) {
   let inhaleMs = records.inhaleMs;
   let exhaleMs = records.exhaleMs;
-  if (phase === 'inhale') inhaleMs = Math.max(inhaleMs, currentElapsedMs(now));
-  if (phase === 'exhale') exhaleMs = Math.max(exhaleMs, currentElapsedMs(now));
+  if (!testMode) {
+    if (phase === 'inhale') inhaleMs = Math.max(inhaleMs, currentElapsedMs(now));
+    if (phase === 'exhale') exhaleMs = Math.max(exhaleMs, currentElapsedMs(now));
+  }
 
   const inhaleText = formatSeconds(inhaleMs);
   const exhaleText = formatSeconds(exhaleMs);
@@ -386,12 +437,33 @@ function renderShell() {
   app.dataset.phase = phase || 'none';
 
   const isIdle = status === 'idle';
+  // 三键同字号，只用明暗区分：空闲时「开始」最亮，「测试 / 统计」变暗；
+  // 开始后「暂停 / 继续」最亮，「结束」普通亮度，「统计」保持变暗（仍可点）
   btnMain.textContent = isIdle ? '开始' : '结束';
-  btnMain.classList.toggle('is-strong', isIdle);
+  btnMain.classList.toggle('is-focus', isIdle);
+  btnMain.classList.remove('is-dim');
 
-  btnPause.textContent = status === 'paused' ? '继续' : '暂停';
-  btnPause.disabled = isIdle;
-  btnPause.classList.toggle('is-strong', status === 'running' || status === 'paused');
+  if (isIdle) {
+    // 未开始时中间按钮作为「测试」入口，不额外占用位置
+    btnPause.textContent = '测试';
+    btnPause.disabled = false;
+    btnPause.classList.remove('is-focus');
+    btnPause.classList.add('is-dim');
+  } else {
+    btnPause.textContent = status === 'paused' ? '继续' : '暂停';
+    btnPause.disabled = false;
+    btnPause.classList.add('is-focus');
+    btnPause.classList.remove('is-dim');
+  }
+
+  btnStats.classList.remove('is-focus');
+  btnStats.classList.add('is-dim');
+  if (overlineEl) {
+    overlineEl.textContent = testMode && !isIdle ? '测试模式 · 不计入记录' : 'YIXI · BREATH TIMER';
+  }
+  if (metaBrandEl) {
+    metaBrandEl.textContent = testMode && !isIdle ? '测试' : '一息';
+  }
 
   let name = '一息';
   let note = '按「开始」，中部上推吸气、下滑呼气';
@@ -557,7 +629,7 @@ function buildSettingsMarkup() {
     <div class="danger-zone">
       <div class="setting-copy">
         <div class="setting-name">清除数据</div>
-        <div class="setting-desc">最高纪录、统计与设置将归零，需三次确认</div>
+        <div class="setting-desc">最高纪录、最近 7 次记录与设置将归零，需三次确认</div>
       </div>
       <button class="clear-btn" id="clearDataBtn" type="button">清除</button>
     </div>
@@ -566,10 +638,41 @@ function buildSettingsMarkup() {
   </section>`;
 }
 
+function buildHistoryStrip(ctx) {
+  const live = status !== 'idle';
+  const chips = [];
+  // 从左到右：较早 → 最新；当前 / 最新一次固定在最右，往前（向左）回顾，同时最多 7 个
+  const visibleHistory = live ? historyList.slice(0, HISTORY_LIMIT - 1) : historyList;
+  for (const entry of [...visibleHistory].reverse()) {
+    const selected = ctx.selectedId === entry.id;
+    const full = formatHistoryDateTime(entry.completedAt);
+    chips.push(`<button class="hist-chip${selected ? ' is-on' : ''}" type="button" role="tab" aria-selected="${selected}" data-hist-id="${entry.id}" title="${full}"><span class="hist-top">${formatHistoryDate(entry.completedAt)}</span><span class="hist-bottom">${formatHistoryTime(entry.completedAt)}</span></button>`);
+  }
+  if (live) {
+    const selected = ctx.selectedId === STATS_LIVE_ID;
+    const top = testMode ? '测试' : '本次';
+    let bottom = '进行中';
+    if (testMode) bottom = '不计入';
+    else if (status === 'paused') bottom = '已暂停';
+    else if (status === 'ready') bottom = '准备';
+    chips.push(`<button class="hist-chip is-live${selected ? ' is-on' : ''}" type="button" role="tab" aria-selected="${selected}" data-hist-id="${STATS_LIVE_ID}"><span class="hist-top">${top}</span><span class="hist-bottom">${bottom}</span></button>`);
+  }
+  return chips.join('');
+}
+
 function renderStatsSheet({ preserveScroll = false } = {}) {
   const previousScroll = preserveScroll ? sheetScroll.scrollTop : 0;
-  const ctx = getStatsContext();
+  const ctx = getStatsView();
   statsKicker.textContent = ctx.kicker;
+  const strip = buildHistoryStrip(ctx);
+  historyBarEl.innerHTML = strip;
+  historyBarEl.hidden = !strip;
+  // 让当前选中的记录按钮保持在可见区域（横向滚动条）
+  const activeChip = historyBarEl.querySelector('.hist-chip.is-on');
+  if (activeChip) {
+    const target = activeChip.offsetLeft - (historyBarEl.clientWidth - activeChip.offsetWidth) / 2;
+    historyBarEl.scrollLeft = Math.max(0, target);
+  }
   statsContent.innerHTML = buildStatsMarkup(ctx) + buildSettingsMarkup();
   sheetScroll.scrollTop = previousScroll;
   lastBarMax = ctx.stats.maxPhaseMs;
@@ -582,7 +685,9 @@ function setText(id, text) {
 }
 
 function updateStatsLive(now = performance.now()) {
-  const ctx = getStatsContext(now);
+  const ctx = getStatsView(now);
+  // 只有当前查看「本次 / 测试」时才做实时刷新；查看历史记录保持静态
+  if (ctx.mode !== 'live' || ctx.liveIndex < 0) return;
   const { stats } = ctx;
   if (!stats.rounds.length) return;
 
@@ -676,6 +781,10 @@ function openStats() {
     resumeAfterStats = true;
   }
 
+  // 每次打开统计默认看本次 / 测试；空闲时默认看最近一次完成记录
+  selectedHistoryId =
+    status !== 'idle' ? STATS_LIVE_ID : historyList[0] ? historyList[0].id : null;
+
   lastFocusedBeforeSheet =
     document.activeElement instanceof HTMLElement ? document.activeElement : null;
   sheetOpen = true;
@@ -759,6 +868,7 @@ function renderClearConfirm() {
 
 function setConfirmBackgroundInert(inert) {
   sheetScroll.inert = inert;
+  historyBarEl.inert = inert;
   if (sheetHeadEl) sheetHeadEl.inert = inert;
 }
 
@@ -824,6 +934,10 @@ function clearAllData() {
   phaseRunStart = null;
   lastPhases = [];
   records = { inhaleMs: 0, exhaleMs: 0 };
+  historyList = [];
+  selectedHistoryId = null;
+  testMode = false;
+  restoredSavedAt = 0;
   settings = { ...DEFAULT_SETTINGS };
   gesture.reset();
   gesture.setThreshold(SENSITIVITY[settings.sensitivity].threshold);
@@ -836,6 +950,7 @@ function clearAllData() {
   try {
     localStorage.removeItem(SESSION_KEY);
     localStorage.removeItem(RECORDS_KEY);
+    localStorage.removeItem(HISTORY_KEY);
     localStorage.removeItem(SETTINGS_KEY);
   } catch {
     /* 存储不可用时仅保留内存归零 */
@@ -852,6 +967,8 @@ function clearAllData() {
 
 function startSession() {
   if (status !== 'idle') return;
+  testMode = false;
+  selectedHistoryId = null;
   status = 'ready';
   phase = null;
   phases = [];
@@ -866,6 +983,25 @@ function startSession() {
   haptic('tap');
   persistSession();
   renderShell();
+}
+
+function startTestSession() {
+  if (status !== 'idle') return;
+  testMode = true; // 测试模式只存在内存里，不写纪录、历史或本地快照
+  status = 'ready';
+  phase = null;
+  phases = [];
+  phaseBaseMs = 0;
+  phaseRunStart = null;
+  activePointerId = null;
+  gesture.reset();
+  clearMeters();
+  swipeZone.classList.remove('is-dragging');
+  wakeWanted = true;
+  acquireWakeLock();
+  haptic('tap');
+  renderShell();
+  showToast('测试模式：结束后不计入记录', 2200);
 }
 
 function pauseSession({ auto = false } = {}) {
@@ -920,14 +1056,43 @@ function resumeSession() {
 
 function finishSession() {
   if (status === 'idle') return;
+
+  // 测试结束：丢弃本次数据，不改动最高纪录、历史记录或上次练习
+  if (testMode) {
+    status = 'idle';
+    phase = null;
+    phases = [];
+    phaseBaseMs = 0;
+    phaseRunStart = null;
+    activePointerId = null;
+    gesture.reset();
+    clearMeters();
+    swipeZone.classList.remove('is-dragging');
+    wakeWanted = false;
+    releaseWakeLock();
+    haptic('tap');
+    testMode = false;
+    selectedHistoryId = null;
+    renderShell();
+    showToast('测试结束，未计入记录', 2600);
+    return;
+  }
+
   if (phase) {
     phases.push({
       type: phase,
       durationMs: Math.max(0, currentElapsedMs()),
     });
   }
-  syncRecordsWithPhases(phases);
-  lastPhases = phases.map((p) => ({ ...p }));
+  const completedAt = Date.now();
+  if (phases.length > 0) {
+    syncRecordsWithPhases(phases);
+    lastPhases = phases.map((p) => ({ ...p }));
+    addHistoryEntry(completedAt, lastPhases);
+  } else {
+    // 没有呼吸就结束：不新增历史记录，保留最近一次结果
+    lastPhases = historyList[0] ? historyList[0].phases.map((p) => ({ ...p })) : [];
+  }
 
   status = 'idle';
   phase = null;
@@ -996,7 +1161,93 @@ function sanitizePhases(input) {
   return out;
 }
 
+function formatHistoryDate(ms) {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function formatHistoryTime(ms) {
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function formatHistoryDateTime(ms) {
+  return `${formatHistoryDate(ms)} ${formatHistoryTime(ms)}`;
+}
+
+function sanitizeHistoryItem(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const cleanPhases = sanitizePhases(raw.phases);
+  if (!cleanPhases.length) return null;
+  const completedAt = Number(raw.completedAt);
+  if (!Number.isFinite(completedAt) || completedAt <= 0) return null;
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : `s-${Math.round(completedAt)}`,
+    completedAt: Math.round(completedAt),
+    phases: cleanPhases,
+  };
+}
+
+function loadHistory() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(HISTORY_KEY) || 'null');
+    if (!raw || raw.v !== 1 || !Array.isArray(raw.items)) return [];
+    const out = [];
+    for (const item of raw.items) {
+      const clean = sanitizeHistoryItem(item);
+      if (clean && !out.some((x) => x.id === clean.id)) out.push(clean);
+      if (out.length >= HISTORY_LIMIT) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function saveHistory() {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify({ v: 1, items: historyList }));
+  } catch {
+    /* 存储不可用时仅保留内存历史 */
+  }
+}
+
+function makeHistoryId(completedAt) {
+  const base = `s-${completedAt}`;
+  let id = base;
+  let n = 1;
+  while (historyList.some((h) => h.id === id)) {
+    n += 1;
+    id = `${base}-${n}`;
+  }
+  return id;
+}
+
+function addHistoryEntry(completedAt, list) {
+  const cleanPhases = sanitizePhases(list);
+  if (!cleanPhases.length) return null;
+  const entry = { id: makeHistoryId(completedAt), completedAt, phases: cleanPhases };
+  historyList = [entry, ...historyList].slice(0, HISTORY_LIMIT);
+  saveHistory();
+  return entry;
+}
+
+function seedHistoryFromLegacy(restored) {
+  if (restored !== 'ended' || historyList.length > 0 || lastPhases.length === 0) return;
+  const completedAt = restoredSavedAt > 0 ? restoredSavedAt : Date.now();
+  const entry = {
+    id: makeHistoryId(completedAt),
+    completedAt,
+    phases: lastPhases.map((p) => ({ ...p })),
+  };
+  historyList = [entry];
+  saveHistory();
+}
+
 function persistSession() {
+  if (testMode) return; // 测试模式不写入本地快照
   try {
     const snapshot = {
       v: 1,
@@ -1024,6 +1275,7 @@ function restoreSession() {
 
   if (snapshot.mode === 'ended') {
     lastPhases = sanitizePhases(snapshot.phases);
+    restoredSavedAt = Number(snapshot.savedAt) || 0;
     return 'ended';
   }
   if (snapshot.mode !== 'active') return null;
@@ -1064,8 +1316,20 @@ btnMain.addEventListener('click', () => {
 });
 
 btnPause.addEventListener('click', () => {
-  if (status === 'ready' || status === 'running') pauseSession();
+  if (status === 'idle') startTestSession();
+  else if (status === 'ready' || status === 'running') pauseSession();
   else if (status === 'paused') resumeSession();
+});
+
+historyBarEl.addEventListener('click', (event) => {
+  const btn = event.target instanceof Element ? event.target.closest('.hist-chip') : null;
+  if (!btn) return;
+  const id = btn.dataset ? btn.dataset.histId : null;
+  if (!id || id === selectedHistoryId) return;
+  if (id === STATS_LIVE_ID && status === 'idle') return;
+  selectedHistoryId = id;
+  haptic('tap');
+  renderStatsSheet({ preserveScroll: false });
 });
 
 btnStats.addEventListener('click', openStats);
@@ -1308,6 +1572,8 @@ function init() {
   }
 
   const restored = restoreSession();
+  seedHistoryFromLegacy(restored);
+  selectedHistoryId = null;
   syncRecordsWithPhases(knownPhasesNow());
   renderShell();
   if (wakeWanted) acquireWakeLock();

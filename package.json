@@ -1,8 +1,8 @@
 {
   "name": "yixi-breath",
-  "version": "1.0.7",
+  "version": "1.0.0",
   "private": true,
-  "description": "一息 YIXI · One Breath — 闭眼可用的呼吸计时与频率统计（Android 离线应用 / PWA）",
+  "description": "一息 · 闭眼可用的呼吸计时与频率统计 PWA",
   "scripts": {
     "start": "node server.js",
     "test": "node --test tests/core.test.mjs"

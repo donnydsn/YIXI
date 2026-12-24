@@ -1,15 +1,15 @@
 /*
  * 一息 · 呼吸计时
  * 字体规则：全站只用最细一档，整体清淡。
- *   中文：汉仪旗黑 30S（标题、按钮、正文、单位统一使用）
+ *   中文：思源黑体 ExtraLight（Source Han Sans SC ExtraLight，OFL 开源）
  *   英文数字：Outfit wght 100；数字另用背景同色细描边向内收细约 0.015em，
- *   让大号计时与统计数字的光学粗细和 30S 中文一致。
+ *   让大号计时与统计数字的光学粗细与中文协调。
  *   禁止合成加粗；数字统一启用 tnum，避免计时跳动。
  */
 
 @font-face {
-  font-family: 'HYQiHei 30S';
-  src: url('./fonts/hyqihei-30s-subset.woff2') format('woff2');
+  font-family: 'Source Han Sans SC';
+  src: url('./fonts/sourcehan-extralight-subset.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -41,10 +41,10 @@
   --exhale: #f2c5a1;
   --danger: #eab0a4;
 
-  --font-cn: 'HYQiHei 30S', 'HYQiHei', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --font-num: 'Outfit', 'HYQiHei 30S', 'PingFang SC', sans-serif;
+  --font-cn: 'Source Han Sans SC', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-num: 'Outfit', 'Source Han Sans SC', 'PingFang SC', sans-serif;
 
-  /* 数字减细：Outfit 100 仍比 30S 中文显粗，用背景同色描边向内收细 */
+  /* 数字减细：Outfit 100 仍可能比细体中文显粗，用背景同色描边向内收细 */
   --num-thin: 0.015em;
   --num-halo: var(--bg);
 
@@ -185,7 +185,7 @@ button:focus-visible {
   font-weight: 400;
   letter-spacing: 0.16em;
   text-indent: 0.16em;
-  color: var(--fg-soft);
+  color: var(--muted);
   transition: color 0.14s linear, background-color 0.14s linear;
 }
 
@@ -194,17 +194,19 @@ button:focus-visible {
   position: absolute;
   left: 0;
   top: 19px;
-  bottom: 19px;
+  bottom: 0;
   width: 1px;
   background: var(--line);
 }
 
-.top-btn.is-strong {
-  font-family: var(--font-cn);
-  font-size: 19px;
-  letter-spacing: 0.2em;
-  text-indent: 0.2em;
+/* 三个键字号一致，不用大小区分主次；只用明暗：
+ * is-focus＝当下建议按（最亮）；默认＝可用但不主推（如「结束」）；is-dim＝当下不推荐（较暗，仍可点） */
+.top-btn.is-focus {
   color: var(--fg);
+}
+
+.top-btn.is-dim {
+  color: var(--faint);
 }
 
 .top-btn:disabled {
@@ -217,8 +219,12 @@ button:focus-visible {
 }
 
 @media (hover: hover) {
-  .top-btn:hover:not(:disabled) {
+  .top-btn:not(.is-dim):hover:not(:disabled) {
     color: var(--fg);
+  }
+
+  .top-btn.is-dim:hover:not(:disabled) {
+    color: var(--muted);
   }
 }
 
@@ -428,18 +434,20 @@ button:focus-visible {
   pointer-events: none; /* 底部左右两区只显示提示与最高纪录，不参与滑动 */
 }
 
-/* 每格三列：外侧三行手势提示｜细竖线｜靠中间三行最高纪录（最高 / 数字 / 秒） */
+/* 每格三列：外侧三行手势提示｜细竖线｜靠中间三行最高纪录（最高 / 数字 / 秒）
+ * 两套内容共用同一组三行网格轨道，行距一致、左右镜像；行内按字面墨迹居中。 */
 .cue {
   position: relative;
   display: grid;
   grid-template-columns: auto 1px auto;
-  grid-template-rows: 1fr auto;
+  grid-template-rows: auto auto auto auto;
   justify-content: space-between;
   align-items: center;
-  column-gap: clamp(6px, 2.4vw, 14px);
+  column-gap: clamp(8px, 2.8vw, 16px);
+  row-gap: clamp(6px, 1.7vw, 9px);
   min-width: 0;
-  min-height: clamp(132px, 18vh, 156px);
-  padding: 16px var(--pad-x) 16px;
+  min-height: clamp(112px, 14.5vh, 128px);
+  padding: clamp(11px, 1.6vh, 14px) var(--pad-x) clamp(10px, 1.4vh, 12px);
   color: var(--muted);
   transition: color 0.14s linear;
 }
@@ -448,58 +456,111 @@ button:focus-visible {
   border-left: 1px solid var(--line);
 }
 
-/* 外侧三行：小（方向）· 大（吸气 / 呼气）· 小（震动） */
-.cue-hint {
-  grid-column: 1;
-  grid-row: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  min-width: 0;
-  text-align: left;
-}
-
-.cue-divider {
-  grid-column: 2;
-  grid-row: 1;
-  justify-self: center;
-  align-self: center;
-  width: 1px;
-  height: clamp(52px, 8vh, 66px);
-  background: var(--line-strong);
-}
-
-/* 靠中间三行：最高 / 数字 / 秒，与外侧提示垂直居中对齐 */
+/* 让提示与纪录的子元素直接成为 .cue 的网格项目，保证同一行严格对齐 */
+.cue-hint,
 .cue-record {
-  grid-column: 3;
+  display: contents;
+}
+
+/* 第 1 行：方向提示 / 最高 */
+.cue-dir,
+.cue-record-label {
   grid-row: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  text-align: center;
+  font-size: 14px;
+  line-height: 1;
   white-space: nowrap;
-}
-
-.cue-exhale .cue-hint {
-  grid-column: 3;
-  align-items: flex-end;
-  text-align: right;
-}
-
-.cue-exhale .cue-record {
-  grid-column: 1;
-  align-items: center;
-  text-align: center;
 }
 
 .cue-dir {
-  font-family: var(--font-cn);
-  font-size: 13px;
-  line-height: 1.4;
+  grid-column: 1;
+  justify-self: start;
   letter-spacing: 0.08em;
+  text-align: left;
+}
+
+.cue-record-label {
+  grid-column: 3;
+  justify-self: center;
+  letter-spacing: 0.12em;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* 第 2 行：吸气 / 呼气 与 秒数，按字面墨高对齐（非字号相同） */
+.cue-name,
+.cue-record-num {
+  grid-row: 2;
+  line-height: 1;
+}
+
+.cue-name {
+  grid-column: 1;
+  justify-self: start;
+  font-family: var(--font-cn);
+  font-weight: 400;
+  font-size: clamp(25px, 7.6vw, 34px);
+  letter-spacing: 0.16em;
+  color: inherit;
+  /* 微调中间行位置，让上/下两条行距的视觉墨隙一致 */
+  position: relative;
+  top: -0.75px;
+}
+
+.cue-inhale .cue-name {
+  margin-left: -0.16em;
+}
+
+.cue-exhale .cue-name {
+  margin-right: -0.16em;
+}
+
+.cue-record-num {
+  grid-column: 3;
+  justify-self: center;
+  display: block;
+  margin: 0;
+  font-family: var(--font-num);
+  /* 与思源黑体 ExtraLight 笔画粗细匹配：比全站数字基准 100 略提一档，并去掉背景色收细描边 */
+  font-weight: 130;
+  font-variation-settings: 'wght' 130;
+  -webkit-text-stroke: 0;
+  /* 思源黑体汉字墨高约 0.92em，Outfit 数字墨高约 0.70em，按 1.31 倍放大让中英文视觉字高一致 */
+  font-size: clamp(33px, 10vw, 45px);
+  position: relative;
+  top: -0.75px;
+  letter-spacing: 0.01em;
+  color: var(--fg);
+  text-align: center;
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: 'tnum' 1, 'lnum' 1;
+}
+
+.cue-record-num.is-wide {
+  font-size: clamp(20px, 6vw, 28px);
+}
+
+/* 第 3 行：震动说明 / 秒 */
+.cue-haptic,
+.cue-record-unit {
+  grid-row: 3;
+  font-size: 14px;
+  line-height: 1;
   white-space: nowrap;
+}
+
+.cue-haptic {
+  grid-column: 1;
+  justify-self: start;
+  letter-spacing: 0.06em;
+  text-align: left;
+}
+
+.cue-record-unit {
+  grid-column: 3;
+  justify-self: center;
+  letter-spacing: 0.06em;
+  text-align: center;
+  color: var(--muted);
 }
 
 .cue-arrow {
@@ -511,76 +572,40 @@ button:focus-visible {
   line-height: 1;
 }
 
-.cue-name {
-  margin-top: 4px;
-  font-family: var(--font-cn);
-  font-weight: 400;
-  font-size: clamp(26px, 7.2vw, 34px);
-  line-height: 1.22;
-  letter-spacing: 0.16em;
-  color: inherit;
+/* 右格镜像：纪录在内（左列），提示在外（右列） */
+.cue-exhale .cue-dir,
+.cue-exhale .cue-name,
+.cue-exhale .cue-haptic {
+  grid-column: 3;
+  justify-self: end;
+  text-align: right;
 }
 
-.cue-inhale .cue-name {
-  margin-left: -0.16em;
+.cue-exhale .cue-record-label,
+.cue-exhale .cue-record-num,
+.cue-exhale .cue-record-unit {
+  grid-column: 1;
+  justify-self: center;
+  text-align: center;
 }
 
-.cue-exhale .cue-name {
-  margin-right: -0.16em;
-}
-
-.cue-haptic {
-  margin-top: 3px;
-  font-family: var(--font-cn);
-  font-size: 13px;
-  line-height: 1.4;
-  letter-spacing: 0.06em;
-  white-space: nowrap;
-}
-
-.cue-record-label {
-  font-family: var(--font-cn);
-  font-size: 13px;
-  line-height: 1.35;
-  letter-spacing: 0.12em;
-  color: var(--muted);
-}
-
-.cue-record-num {
-  display: block;
-  margin-top: 2px;
-  font-family: var(--font-num);
-  font-weight: 100;
-  font-variation-settings: 'wght' 100;
-  font-size: clamp(24px, 6.6vw, 31px);
-  line-height: 1;
-  letter-spacing: 0.01em;
-  color: var(--fg);
-  font-variant-numeric: tabular-nums lining-nums;
-  font-feature-settings: 'tnum' 1, 'lnum' 1;
-}
-
-.cue-record-num.is-wide {
-  font-size: clamp(19px, 5.4vw, 26px);
-}
-
-.cue-record-unit {
-  margin-top: 2px;
-  font-family: var(--font-cn);
-  font-size: 13px;
-  line-height: 1.2;
-  letter-spacing: 0.06em;
-  color: var(--muted);
+.cue-divider {
+  grid-column: 2;
+  grid-row: 1 / 4;
+  justify-self: center;
+  align-self: stretch;
+  width: 1px;
+  background: var(--line-strong);
 }
 
 .cue-meter {
   display: block;
   grid-column: 1 / -1;
-  grid-row: 2;
+  grid-row: 4;
   align-self: end;
   width: 100%;
   height: 2px;
-  margin-top: 10px;
+  margin-top: clamp(4px, 0.9vh, 7px);
   background: var(--line);
   overflow: hidden;
 }
@@ -589,30 +614,24 @@ button:focus-visible {
   display: block;
   width: 100%;
   height: 100%;
-  background: currentColor;
+  background: var(--line-strong);
   transform: scaleX(0);
   transform-origin: left center;
   transition: transform 0.05s linear;
   will-change: transform;
 }
 
+.cue-inhale .cue-meter i {
+  background: var(--inhale);
+}
+
 .cue-exhale .cue-meter i {
+  background: var(--exhale);
   transform-origin: right center;
 }
 
-.app[data-status='ready'] .cue-inhale {
-  color: var(--inhale);
-}
-
-.app[data-status='running'][data-phase='inhale'] .cue-inhale {
-  color: var(--inhale);
-}
-
-.app[data-status='running'][data-phase='exhale'] .cue-exhale {
-  color: var(--exhale);
-}
-
-/* 「吸气 / 呼气」与最高数字始终跟随各自的薄荷绿 / 暖陶橙 */
+/* 只有「吸气 / 呼气」大字与对应最高数字跟随薄荷绿 / 暖陶橙；
+ * 方向、震动说明、「最高 / 秒」等小字始终保持次要灰色，不随阶段变色 */
 .cue-inhale .cue-name,
 .cue-inhale .cue-record-num {
   color: var(--inhale);
@@ -630,7 +649,7 @@ button:focus-visible {
 .toast {
   position: absolute;
   left: 50%;
-  bottom: calc(clamp(132px, 18vh, 156px) + var(--safe-bottom) + 18px);
+  bottom: calc(clamp(112px, 14.5vh, 128px) + var(--safe-bottom) + 16px);
   z-index: 40;
   max-width: calc(100% - 40px);
   padding: 9px 14px;
@@ -743,6 +762,84 @@ button:focus-visible {
 
 .sheet-close:active {
   color: var(--fg);
+}
+
+.history-bar {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 10px calc(var(--pad-x) + var(--safe-right)) 11px calc(var(--pad-x) + var(--safe-left));
+  border-bottom: 1px solid var(--line);
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+}
+
+.history-bar[hidden] {
+  display: none;
+}
+
+.history-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.hist-chip {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 84px;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  line-height: 1.15;
+  transition: background-color 0.14s linear, color 0.14s linear, border-color 0.14s linear;
+}
+
+.hist-chip .hist-top {
+  font-family: var(--font-num);
+  font-weight: 100;
+  font-variation-settings: 'wght' 100;
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+}
+
+.hist-chip .hist-bottom {
+  font-family: var(--font-num);
+  font-weight: 100;
+  font-variation-settings: 'wght' 100;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+}
+
+.hist-chip.is-live .hist-top,
+.hist-chip.is-live .hist-bottom {
+  font-family: var(--font-cn);
+  font-weight: 400;
+}
+
+.hist-chip.is-live .hist-top {
+  font-size: 12.5px;
+  letter-spacing: 0.12em;
+}
+
+.hist-chip.is-live .hist-bottom {
+  font-size: 14px;
+  letter-spacing: 0.1em;
+}
+
+.hist-chip.is-on {
+  background: var(--fg);
+  color: var(--bg);
+  border-color: var(--fg);
+}
+
+.hist-chip:active:not(.is-on) {
+  background: var(--surface);
 }
 
 .sheet-scroll {
@@ -1458,9 +1555,9 @@ button:focus-visible {
   }
 
   .cue {
-    min-height: 124px;
-    padding-top: 12px;
-    padding-bottom: 14px;
+    min-height: 106px;
+    padding-top: 9px;
+    padding-bottom: 9px;
   }
 
   .status-note {
@@ -1468,7 +1565,7 @@ button:focus-visible {
   }
 
   .toast {
-    bottom: calc(138px + var(--safe-bottom));
+    bottom: calc(118px + var(--safe-bottom));
   }
 }
 
@@ -1496,17 +1593,32 @@ button:focus-visible {
   }
 
   .cue {
-    min-height: 110px;
-    padding-top: 10px;
-    padding-bottom: 12px;
+    min-height: 92px;
+    padding-top: 7px;
+    padding-bottom: 7px;
   }
 
   .cue-name {
-    font-size: clamp(24px, 6.8vw, 32px);
+    font-size: clamp(20px, 5.6vw, 27px);
+  }
+
+  .cue-record-num {
+    font-size: clamp(26px, 7.4vw, 36px);
+  }
+
+  .cue-record-num.is-wide {
+    font-size: clamp(18px, 5.2vw, 25px);
+  }
+
+  .cue-dir,
+  .cue-haptic,
+  .cue-record-label,
+  .cue-record-unit {
+    font-size: 13px;
   }
 
   .cue-meter {
-    margin-top: 8px;
+    margin-top: 4px;
   }
 
   .status-note {
@@ -1515,7 +1627,7 @@ button:focus-visible {
   }
 
   .toast {
-    bottom: calc(122px + var(--safe-bottom));
+    bottom: calc(104px + var(--safe-bottom));
   }
 
   .stage-meta {
@@ -1543,10 +1655,18 @@ button:focus-visible {
 
   .cue {
     column-gap: 5px;
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .cue-dir,
+  .cue-haptic,
+  .cue-record-label,
+  .cue-record-unit {
+    font-size: 12.5px;
   }
 
   .cue-dir {
-    font-size: 12.5px;
     letter-spacing: 0.05em;
   }
 
@@ -1555,7 +1675,14 @@ button:focus-visible {
   }
 
   .cue-name {
-    font-size: 24px;
+    font-size: 23px;
+  }
+
+  .cue-record-num {
+    font-size: 30px;
+  }
+
+  .cue-name {
     letter-spacing: 0.14em;
   }
 
@@ -1568,25 +1695,15 @@ button:focus-visible {
   }
 
   .cue-haptic {
-    font-size: 12px;
     letter-spacing: 0.04em;
   }
 
   .cue-record-label {
-    font-size: 12px;
     letter-spacing: 0.08em;
   }
 
-  .cue-record-num {
-    font-size: 22px;
-  }
-
   .cue-record-num.is-wide {
-    font-size: 18px;
-  }
-
-  .cue-record-unit {
-    font-size: 12px;
+    font-size: 21px;
   }
 }
 

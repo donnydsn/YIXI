@@ -1,5 +1,5 @@
 /* 一息 · 离线缓存 Service Worker */
-const CACHE_NAME = 'yixi-breath-v7';
+const CACHE_NAME = 'yixi-breath-v8';
 
 const APP_SHELL = [
   './',
@@ -8,7 +8,7 @@ const APP_SHELL = [
   './core.js',
   './app.js',
   './manifest.webmanifest',
-  './fonts/hyqihei-30s-subset.woff2',
+  './fonts/sourcehan-extralight-subset.woff2',
   './fonts/outfit-var-subset.woff2',
   './icons/favicon.svg',
   './icons/icon-192.png',
